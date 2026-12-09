@@ -218,7 +218,9 @@ public final class MainActivity extends Activity {
     private void refresh() {
         int state = service == null ? ProxyState.OFFLINE : service.proxyState();
         String error = service == null ? "" : service.lastError();
-        if (state == ProxyState.ONLINE) {
+        if (state == ProxyState.ONLINE && service.tunnelSilent()) {
+            statusView.setText(R.string.status_tunnel_down);
+        } else if (state == ProxyState.ONLINE) {
             statusView.setText(R.string.status_online);
         } else if (state == ProxyState.DEGRADED) {
             statusView.setText(R.string.status_degraded);

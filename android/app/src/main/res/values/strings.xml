@@ -6,6 +6,7 @@
     <string name="connect_telegram">Подключить Telegram</string>
     <string name="status_offline">Прокси остановлен</string>
     <string name="status_online">Прокси слушает 127.0.0.1:1080</string>
+    <string name="status_tunnel_down">Прокси слушает 127.0.0.1:1080, но туннель через эту сеть не идёт</string>
     <string name="status_degraded">Прокси работает, но маршруты недоступны</string>
     <string name="notify_starting">Запуск прокси</string>
     <string name="notify_running">Локальный SOCKS для Telegram</string>

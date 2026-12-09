@@ -22,7 +22,13 @@ public final class ServiceReportTest {
         String line = ServiceReport.statsLine(ProxyState.DEGRADED, stats);
         expect(line.contains("state=DEGRADED"));
         expect(line.contains("uptime=15"));
+        expect(line.contains("socks=2"));
+        expect(line.contains("ws=1"));
         expect(line.contains("rx=100"));
+        long[] silent = new long[] {1, 2, 100, 0, 0, 0, 50, 0, 0, 10, 2, 0};
+        expect(ServiceReport.tunnelSilent(silent));
+        expect(ServiceReport.snapshot(ProxyState.ONLINE, true, "", silent).contains("Туннель: молчит"));
+        expect(!ServiceReport.tunnelSilent(stats));
         expect(!line.contains("config"));
         expect(ServiceReport.statsLine(ProxyState.OFFLINE, null).equals("state=OFFLINE"));
         System.out.println("ServiceReportTest: ok");

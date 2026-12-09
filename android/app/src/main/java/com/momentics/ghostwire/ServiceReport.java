@@ -39,7 +39,20 @@ public final class ServiceReport {
         out.append("Отправлено, байт: ").append(stats[5]).append('\n');
         out.append("Ошибки: ").append(stats[6]).append('\n');
         out.append("Смены адреса: ").append(stats[7]).append(" / ").append(stats[11]).append('\n');
+        if (tunnelSilent(stats)) {
+            out.append("Туннель: молчит, через сеть байты не идут").append('\n');
+        }
         return out.toString();
+    }
+
+    public static boolean tunnelSilent(long[] stats) {
+        return stats != null
+                && stats.length >= 12
+                && stats[9] >= 8
+                && stats[3] == 0
+                && stats[4] == 0
+                && stats[5] == 0
+                && stats[6] >= 20;
     }
 
     public static String statsLine(int state, long[] stats) {
@@ -48,7 +61,8 @@ public final class ServiceReport {
         }
         return "state=" + stateName(state)
                 + " uptime=" + stats[9]
-                + " active=" + stats[3]
+                + " socks=" + stats[1]
+                + " ws=" + stats[3]
                 + " rx=" + stats[4]
                 + " tx=" + stats[5]
                 + " errors=" + stats[6]

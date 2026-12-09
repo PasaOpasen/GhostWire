@@ -62,7 +62,6 @@ FORBIDDEN_SOURCE = (
     "ProcessBuilder",
     "WebView",
     "DexClassLoader",
-    "ServerSocket",
     "HttpURLConnection",
     "MODE_WORLD_READABLE",
     "MODE_WORLD_WRITEABLE",
@@ -222,6 +221,12 @@ class SafetyTests(unittest.TestCase):
         self.assertIn("registerDefaultNetworkCallback", self.service)
         self.assertIn("unregisterNetworkCallback", self.service)
         self.assertNotIn("bindProcessToNetwork", self.service)
+        relay = (APP / "java/com/momentics/ghostwire/SocksRelay.java").read_text(encoding="utf-8")
+        self.assertIn("ServerSocket", relay)
+        self.assertIn("127, 0, 0, 1", relay)
+        self.assertNotIn("0.0.0.0", relay)
+        others = self.sources.replace(relay, "")
+        self.assertNotIn("ServerSocket", others)
         recycle = self.service.split("void recycleForNetwork()", 1)[1].split("ConnectivityManager connectivity()", 1)[0]
         self.assertIn("releaseHandle()", recycle)
         self.assertIn("startProxy()", recycle)
@@ -290,7 +295,7 @@ class SafetyTests(unittest.TestCase):
         self.assertNotIn("startProxyService", granted.split("else", 1)[1])
 
     def test_config_is_checked_before_it_is_written_or_started(self):
-        copy = self.service.split("File copyConfig()", 1)[1].split("byte[] readFully", 1)[0]
+        copy = self.service.split("File copyConfig(", 1)[1].split("byte[] readFully", 1)[0]
         self.assertLess(copy.index("ConfigGuard.requireLoopback"), copy.index("FileOutputStream"))
         self.assertLess(copy.index("new JSONObject"), copy.index("FileOutputStream"))
         self.assertIn("listen.host.equals(host)", copy)
@@ -403,10 +408,16 @@ class SafetyTests(unittest.TestCase):
             APP / "java/com/momentics/ghostwire/ProxyState.java",
             APP / "java/com/momentics/ghostwire/ServiceReport.java",
             APP / "java/com/momentics/ghostwire/NetworkShift.java",
+            APP / "java/com/momentics/ghostwire/ServerPort.java",
+            APP / "java/com/momentics/ghostwire/DcAddressMap.java",
+            APP / "java/com/momentics/ghostwire/SocksRelay.java",
             ANDROID / "host-test/LoopbackPolicyTest.java",
             ANDROID / "host-test/ConfigGuardTest.java",
             ANDROID / "host-test/ServiceReportTest.java",
             ANDROID / "host-test/NetworkShiftTest.java",
+            ANDROID / "host-test/DcAddressMapTest.java",
+            ANDROID / "host-test/ServerPortTest.java",
+            ANDROID / "host-test/SocksRelayTest.java",
         ]
         subprocess.run(["javac", "--release", "17", "-d", str(HOST_OUT), *map(str, sources)], check=True)
         subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.LoopbackPolicyTest"], check=True)
@@ -416,6 +427,9 @@ class SafetyTests(unittest.TestCase):
         )
         subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.ServiceReportTest"], check=True)
         subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.NetworkShiftTest"], check=True)
+        subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.DcAddressMapTest"], check=True)
+        subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.ServerPortTest", str(CONFIG)], check=True)
+        subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.SocksRelayTest"], check=True)
 
 
 if __name__ == "__main__":
