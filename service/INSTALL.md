@@ -134,6 +134,64 @@ sudo loginctl enable-linger "$USER"
 systemctl --user disable --now ghostwire.service
 ```
 
+## Обновление
+
+Служба читает `config.json` и `libghostwire.so` при старте процесса. Уже запущенный процесс старый файл не подхватывает: после замены нужен перезапуск. Пересборка нужна, когда меняется сама программа `ghostwire-service` или контракт библиотеки.
+
+Команды ниже для уже установленной службы. Остановленную они не включают. `try-restart` перезапускает только то, что сейчас запущено.
+
+### Достаточно перезапустить
+
+Конфиг. Замените файл по тому пути, который использует включённая служба, и перезапустите её.
+
+Системная служба, файл `/etc/ghostwire/config.json`:
+
+```bash
+sudo cp /путь/к/config.json /etc/ghostwire/config.json
+sudo chmod 644 /etc/ghostwire/config.json
+sudo systemctl try-restart ghostwire.service
+```
+
+Пользовательская служба, файл `~/.config/ghostwire/config.json`:
+
+```bash
+cp /путь/к/config.json ~/.config/ghostwire/config.json
+chmod 600 ~/.config/ghostwire/config.json
+systemctl --user try-restart ghostwire.service
+```
+
+Библиотека `libs/ghostwire/libghostwire.so`, если `libs/ghostwire/include/ghostwire.h` не менялся. Обёртка загружает библиотеку при старте, поэтому новый `.so` достаточно положить на место установленного и перезапустить процесс:
+
+```bash
+sudo install -m 755 libs/ghostwire/libghostwire.so /usr/local/lib/ghostwire/libghostwire.so
+sudo systemctl try-restart ghostwire.service
+systemctl --user try-restart ghostwire.service
+```
+
+Вторую команду `try-restart` можно не вводить, если эта разновидность службы не запущена.
+
+### Нужна пересборка
+
+Пересоберите и заново установите службу, если изменилось что-то из этого:
+
+- `service/ghostwire-service.c` или `service/CMakeLists.txt`
+- `service/ghostwire.service.in` или `service/ghostwire.user.service.in`
+- `libs/ghostwire/include/ghostwire.h`: другие функции, другие аргументы или другое расположение полей `GhostWireProxyStats`
+
+Новый заголовок вместе со старым бинарником даёт несовместимый вызов. В этом случае замены одного `.so` мало.
+
+### Гарантированное обновление
+
+Когда непонятно, что именно изменилось, выполните полный цикл. Он пересобирает программу, заново ставит бинарник, библиотеку и unit-файлы, перечитывает systemd и перезапускает уже запущенную службу. `config.json` скрипт не трогает и выключенную службу не запускает:
+
+```bash
+./service/update.sh
+```
+
+Скрипт можно запускать из любого каталога. Перед ним обновите дерево сами: `git pull` или замена `libs/ghostwire/libghostwire.so`. Скрипт берёт файлы, которые уже лежат в репозитории.
+
+Для контейнера то же разделение. Смена примонтированного `config.json` требует только нового `podman run` с тем же образом. Смена `service/` или `libghostwire.so` требует `podman build -f service/Containerfile -t ghostwire-service .` и уже затем нового запуска.
+
 ## Telegram
 
 После того как в журнале есть запуск прокси:
