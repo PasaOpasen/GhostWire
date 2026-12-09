@@ -11,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
@@ -47,6 +49,7 @@ public final class MainActivity extends Activity {
         statusView = findViewById(R.id.status);
         toggleButton = findViewById(R.id.toggle);
         connectButton = findViewById(R.id.connect);
+        Button batteryButton = findViewById(R.id.battery);
 
         toggleButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -71,6 +74,13 @@ public final class MainActivity extends Activity {
                 } catch (ActivityNotFoundException error) {
                     statusView.setText(R.string.telegram_missing);
                 }
+            }
+        });
+
+        batteryButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                askBattery();
             }
         });
     }
@@ -110,6 +120,24 @@ public final class MainActivity extends Activity {
             return;
         }
         startProxyService();
+    }
+
+    private void askBattery() {
+        if (Build.VERSION.SDK_INT < 23) {
+            return;
+        }
+        PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+        if (power != null && power.isIgnoringBatteryOptimizations(getPackageName())) {
+            statusView.setText(R.string.battery_ok);
+            return;
+        }
+        try {
+            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (ActivityNotFoundException error) {
+            statusView.setText(R.string.battery_manual);
+        }
     }
 
     private void startProxyService() {

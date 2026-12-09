@@ -8,6 +8,8 @@ val serviceConfig = rootProject.file("../resources/config.json")
 android {
     namespace = "com.momentics.ghostwire"
     compileSdk = 35
+    buildToolsVersion = "35.0.0"
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.momentics.ghostwire"

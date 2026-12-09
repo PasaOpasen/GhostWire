@@ -29,6 +29,8 @@ ALLOWED_PERMISSIONS = {
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
     "android.permission.POST_NOTIFICATIONS",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
 }
 JNI_SYMBOLS = {
     "ghostwire_proxy_create_from_file",
@@ -42,7 +44,6 @@ EXPORTED_ENGINE_SYMBOLS = JNI_SYMBOLS | {
     "ghostwire_proxy_get_stats",
 }
 FORBIDDEN_SOURCE = (
-    "BOOT_COMPLETED",
     "VpnService",
     "BIND_VPN_SERVICE",
     "BIND_ACCESSIBILITY_SERVICE",
@@ -171,7 +172,7 @@ class SafetyTests(unittest.TestCase):
             for node in self.manifest.findall("uses-permission")
         }
         self.assertEqual(found, ALLOWED_PERMISSIONS)
-        self.assertEqual(len(self.manifest.findall("uses-permission")), 4)
+        self.assertEqual(len(self.manifest.findall("uses-permission")), 6)
         self.assertIsNone(self.manifest.find("uses-permission-sdk-23"))
         self.assertIsNone(self.manifest.find("permission"))
 
@@ -196,7 +197,23 @@ class SafetyTests(unittest.TestCase):
 
     def test_no_boot_vpn_or_extra_components(self):
         application = self.manifest.find("application")
-        self.assertIsNone(application.find("receiver"))
+        receivers = application.findall("receiver")
+        self.assertEqual(len(receivers), 1)
+        receiver = receivers[0]
+        self.assertEqual(android_attr(receiver, "exported"), "true")
+        actions = [android_attr(node, "name") for node in receiver.findall("intent-filter/action")]
+        self.assertEqual(actions, [
+            "android.intent.action.BOOT_COMPLETED",
+            "android.intent.action.MY_PACKAGE_REPLACED",
+        ])
+        boot = (APP / "java/com/momentics/ghostwire/BootReceiver.java").read_text(encoding="utf-8")
+        self.assertLess(boot.index("isEnabled"), boot.index("startForegroundService"))
+        self.assertNotIn("GhostWireNative", boot)
+        self.assertNotIn("setEnabled", boot)
+        give_up = self.service.split("void giveUp", 1)[1].split("void showForeground", 1)[0]
+        self.assertIn("setEnabled(this, false)", give_up)
+        watch = self.service.split("void watchOnce()", 1)[1].split("void scheduleWatch", 1)[0]
+        self.assertLess(watch.index("ProxyState.DEGRADED"), watch.index("this::startProxy"))
         self.assertIsNone(application.find("provider"))
         self.assertEqual(len(application.findall("activity")), 1)
         self.assertEqual(len(application.findall("service")), 1)
@@ -211,6 +228,7 @@ class SafetyTests(unittest.TestCase):
         service = self.manifest.find("application/service")
         self.assertEqual(android_attr(service, "exported"), "false")
         self.assertEqual(android_attr(service, "foregroundServiceType"), "specialUse")
+        self.assertEqual(android_attr(service, "stopWithTask"), "false")
         self.assertIsNone(service.find("intent-filter"))
         activity = self.manifest.find("application/activity")
         self.assertEqual(android_attr(activity, "exported"), "true")
@@ -221,7 +239,7 @@ class SafetyTests(unittest.TestCase):
         categories = [android_attr(node, "name") for node in activity.findall("intent-filter/category")]
         self.assertEqual(actions, ["android.intent.action.MAIN"])
         self.assertEqual(categories, ["android.intent.category.LAUNCHER"])
-        self.assertEqual(self.manifest_text.count('exported="true"'), 1)
+        self.assertEqual(self.manifest_text.count('exported="true"'), 2)
         self.assertEqual(self.manifest_text.count('exported="false"'), 1)
 
     def test_opening_the_screen_does_not_load_native_code(self):
@@ -238,7 +256,12 @@ class SafetyTests(unittest.TestCase):
         self.assertNotIn("startProxy", on_bind)
         self.assertNotIn("GhostWireNative", on_bind)
         self.assertIn("return START_NOT_STICKY;", self.service)
-        self.assertNotIn("return START_STICKY;", self.service)
+        self.assertEqual(self.service.count("return START_STICKY;"), 1)
+        self.assertIn("getBoolean(KEY_ENABLED, false)", self.service)
+        self.assertIn(".commit()", self.service)
+        self.assertNotIn(".apply()", self.service)
+        self.assertNotIn("setEnabled(this", self.activity)
+        self.assertNotIn("isEnabled", self.activity)
         self.assertIn("FLAG_IMMUTABLE", self.service)
         activity_create = self.activity.split("void onCreate(", 1)[1].split("void onStart()", 1)[0]
         activity_start = self.activity.split("void onStart()", 1)[1].split("void onStop()", 1)[0]

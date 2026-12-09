@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Binder;
@@ -35,17 +36,37 @@ public final class GhostWireService extends Service {
     public static final String ACTION_STOP = "com.momentics.ghostwire.STOP";
 
     private static final String CHANNEL_ID = "ghostwire";
+    private static final String PREFS = "ghostwire";
+    private static final String KEY_ENABLED = "enabled";
     private static final int NOTIFICATION_ID = 1;
+    private static final int MAX_RESTARTS = 8;
+    private static final long WATCH_MS = 10000L;
 
     private final IBinder binder = new LocalBinder();
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private final Object proxyLock = new Object();
+    private final Runnable watchdog = new Runnable() {
+        @Override
+        public void run() {
+            watchOnce();
+        }
+    };
 
     private long handle;
+    private int restarts;
     private volatile boolean stopRequested;
+    private volatile boolean fatal;
     private volatile String lastError = "";
+
+    static boolean isEnabled(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false);
+    }
+
+    static void setEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, enabled).commit();
+    }
 
     public final class LocalBinder extends Binder {
         GhostWireService getService() {
@@ -62,21 +83,27 @@ public final class GhostWireService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            setEnabled(this, false);
             stopProxy();
-            stopForeground(true);
+            dismissForeground();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (intent == null && !isEnabled(this)) {
+            showForeground(getString(R.string.status_offline));
+            dismissForeground();
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        Notification starting = buildNotification(getString(R.string.notify_starting));
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, starting, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIFICATION_ID, starting);
-        }
+        setEnabled(this, true);
+        fatal = false;
+        restarts = 0;
         stopRequested = false;
+        showForeground(getString(R.string.notify_starting));
         worker.execute(this::startProxy);
-        return START_NOT_STICKY;
+        scheduleWatch();
+        return START_STICKY;
     }
 
     @Override
@@ -86,6 +113,7 @@ public final class GhostWireService extends Service {
 
     @Override
     public void onDestroy() {
+        main.removeCallbacks(watchdog);
         stopProxy();
         worker.shutdownNow();
         super.onDestroy();
@@ -105,18 +133,22 @@ public final class GhostWireService extends Service {
     }
 
     void requestStop() {
+        setEnabled(this, false);
         stopProxy();
-        stopForeground(true);
+        dismissForeground();
         stopSelf();
     }
 
     private void startProxy() {
+        if (fatal || stopRequested) {
+            return;
+        }
         if (!busy.compareAndSet(false, true)) {
             return;
         }
         try {
             synchronized (proxyLock) {
-                if (handle != 0) {
+                if (handle != 0 || stopRequested || fatal) {
                     return;
                 }
             }
@@ -125,7 +157,7 @@ public final class GhostWireService extends Service {
             try {
                 config = copyConfig();
             } catch (BindRejected error) {
-                fail(getString(R.string.error_bind));
+                giveUp(getString(R.string.error_bind));
                 return;
             } catch (IOException error) {
                 fail(getString(R.string.error_config));
@@ -136,7 +168,7 @@ public final class GhostWireService extends Service {
             try {
                 created = GhostWireNative.create(config.getAbsolutePath());
                 if (created == 0) {
-                    fail(getString(R.string.error_config));
+                    giveUp(getString(R.string.error_config));
                     return;
                 }
                 if (GhostWireNative.start(created) != 0) {
@@ -145,7 +177,7 @@ public final class GhostWireService extends Service {
                     return;
                 }
             } catch (UnsatisfiedLinkError error) {
-                fail(getString(R.string.error_library));
+                giveUp(getString(R.string.error_library));
                 return;
             }
 
@@ -171,6 +203,11 @@ public final class GhostWireService extends Service {
 
     private void stopProxy() {
         stopRequested = true;
+        main.removeCallbacks(watchdog);
+        releaseHandle();
+    }
+
+    private void releaseHandle() {
         final long current;
         synchronized (proxyLock) {
             current = handle;
@@ -179,6 +216,60 @@ public final class GhostWireService extends Service {
         if (current != 0) {
             GhostWireNative.stop(current);
             GhostWireNative.freeProxy(current);
+        }
+    }
+
+    private void watchOnce() {
+        if (stopRequested || fatal || !isEnabled(this)) {
+            return;
+        }
+        if (busy.get()) {
+            scheduleWatch();
+            return;
+        }
+        int state = proxyState();
+        if (state == ProxyState.ONLINE || state == ProxyState.DEGRADED) {
+            restarts = 0;
+            scheduleWatch();
+            return;
+        }
+        if (restarts >= MAX_RESTARTS) {
+            giveUp(getString(R.string.error_restart));
+            return;
+        }
+        restarts++;
+        releaseHandle();
+        worker.execute(this::startProxy);
+        scheduleWatch();
+    }
+
+    private void scheduleWatch() {
+        main.removeCallbacks(watchdog);
+        main.postDelayed(watchdog, WATCH_MS);
+    }
+
+    private void giveUp(String message) {
+        fatal = true;
+        setEnabled(this, false);
+        main.removeCallbacks(watchdog);
+        fail(message);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void dismissForeground() {
+        if (Build.VERSION.SDK_INT >= 24) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
+    }
+
+    private void showForeground(String text) {
+        Notification notification = buildNotification(text);
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
         }
     }
 

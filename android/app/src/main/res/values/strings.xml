@@ -15,6 +15,10 @@
     <string name="status_notifications">Без уведомления Android остановит прокси, запуск отменён</string>
     <string name="error_start">Не удалось запустить прокси</string>
     <string name="error_library">На этом телефоне нет подходящей библиотеки GhostWire</string>
+    <string name="error_restart">Прокси несколько раз остановился и больше не перезапускается</string>
     <string name="telegram_missing">На телефоне нет Telegram</string>
-    <string name="hint">В Telegram укажите SOCKS5: сервер 127.0.0.1, порт 1080, без логина и пароля. Кнопка выше открывает этот диалог.</string>
+    <string name="battery">Не выключать в фоне</string>
+    <string name="battery_ok">Фон уже разрешён</string>
+    <string name="battery_manual">Настройки приложения → Батарея → Без ограничений</string>
+    <string name="hint">В Telegram укажите SOCKS5: сервер 127.0.0.1, порт 1080, без логина и пароля. Уведомление не скрывайте: пока вы сами не нажмёте «Остановить», прокси поднимется снова после закрытия системой и после перезагрузки телефона.</string>
 </resources>
