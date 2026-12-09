@@ -58,5 +58,11 @@ resources/config.json
 # Generated
 config_bin.h
 
+# Android
+android/.gradle/
+android/local.properties
+android/app/.cxx/
+android/app/src/main/assets/config.json
+
 
 

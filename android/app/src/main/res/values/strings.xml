@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GhostWire</string>
+    <string name="start">Запустить</string>
+    <string name="stop">Остановить</string>
+    <string name="connect_telegram">Подключить Telegram</string>
+    <string name="status_offline">Прокси остановлен</string>
+    <string name="status_online">Прокси слушает 127.0.0.1:1080</string>
+    <string name="status_degraded">Прокси работает, но маршруты недоступны</string>
+    <string name="notify_starting">Запуск прокси</string>
+    <string name="notify_running">Локальный SOCKS для Telegram</string>
+    <string name="channel_name">Прокси GhostWire</string>
+    <string name="error_config">Библиотека не приняла config.json</string>
+    <string name="error_bind">Конфиг слушает не только этот телефон, запуск отменён</string>
+    <string name="status_notifications">Без уведомления Android остановит прокси, запуск отменён</string>
+    <string name="error_start">Не удалось запустить прокси</string>
+    <string name="error_library">На этом телефоне нет подходящей библиотеки GhostWire</string>
+    <string name="telegram_missing">На телефоне нет Telegram</string>
+    <string name="hint">В Telegram укажите SOCKS5: сервер 127.0.0.1, порт 1080, без логина и пароля. Кнопка выше открывает этот диалог.</string>
+</resources>
