@@ -134,6 +134,26 @@ sudo loginctl enable-linger "$USER"
 systemctl --user disable --now ghostwire.service
 ```
 
+## Запуск без systemd
+
+`service/run.sh` запускает тот же `ghostwire-service`. Systemd для этого не нужен. Одновременно со службой systemd его запускать не стоит: оба слушают один и тот же порт из конфига.
+
+Передний план, остановка по Ctrl+C:
+
+```bash
+./service/run.sh
+```
+
+Фон, без входа в систему. Pid и журнал лежат в `~/.local/state/ghostwire/`:
+
+```bash
+./service/run.sh --background
+./service/run.sh --status
+./service/run.sh --stop
+```
+
+Скрипт сам выбирает конфиг: `$GHOSTWIRE_CONFIG`, затем `~/.config/ghostwire/config.json`, затем `/etc/ghostwire/config.json`, затем `resources/config.json`. Библиотеку берёт из `libs/ghostwire/libghostwire.so`, бинарник — из `service/build/ghostwire-service`, а если его нет, из `/usr/local/bin/ghostwire-service`.
+
 ## Обновление
 
 Служба читает `config.json` и `libghostwire.so` при старте процесса. Уже запущенный процесс старый файл не подхватывает: после замены нужен перезапуск. Пересборка нужна, когда меняется сама программа `ghostwire-service` или контракт библиотеки.
@@ -214,3 +234,27 @@ podman run --rm --network=host \
 ```
 
 `--network=host` нужен, чтобы Telegram на хосте подключался к `127.0.0.1`. Конфиг в образ не копируется. Этот запуск порт в локальную сеть не публикует.
+
+## Другой контейнер на этой же машине
+
+Служба на хосте слушает `127.0.0.1:1080`. Внутри другого контейнера этот адрес — его собственный loopback, до хостовой службы он не доходит. Проброс `-p 1080:1080` тоже не попадает в процесс, который слушает только loopback хоста.
+
+Контейнер с программой, которая сама говорит с Telegram по SOCKS5, запускайте в сети хоста:
+
+```bash
+podman run --rm --network=host ваш-образ
+```
+
+Для неё SOCKS-сервер — `127.0.0.1`, порт `1080`, логин и пароль пустые.
+
+Так подключается клиент Telegram, который открывает SOCKS-соединение к адресу дата-центра Telegram и дальше говорит с ним своим протоколом. Служба пропускает только такие адреса. Остальные назначения она отклоняет.
+
+Bot API сюда не входит. `https://api.telegram.org` — обычный HTTPS, это не соединение с дата-центром Telegram. [telegram-bot-api-proxy](https://github.com/PasaOpasen/telegram-bot-api-proxy) принимает HTTP у вашего приложения и сам ходит на `api.telegram.org`. У него нет режима «отдать исходящий трафик в SOCKS GhostWire», и служба такой запрос не пропустит.
+
+Бот в контейнере по-прежнему вызывает ваш HTTP-прокси:
+
+```text
+http://<адрес telegram-bot-api-proxy>:9000/bot<token>/sendMessage
+```
+
+вместо `https://api.telegram.org/bot<token>/sendMessage`. Этот прокси должен сам иметь выход на `api.telegram.org`. GhostWire этот выход не заменяет.
