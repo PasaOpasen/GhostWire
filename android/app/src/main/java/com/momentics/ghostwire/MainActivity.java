@@ -17,14 +17,29 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
 public final class MainActivity extends Activity {
     private static final int REQUEST_NOTIFICATIONS = 1;
+    private static final int REQUEST_EXPORT = 2;
 
     private TextView statusView;
+    private TextView logView;
     private Button toggleButton;
     private Button connectButton;
     private GhostWireService service;
     private boolean bound;
+    private String pendingExport = "";
+
+    private final Runnable poll = new Runnable() {
+        @Override
+        public void run() {
+            refresh();
+            logView.postDelayed(this, 2000);
+        }
+    };
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
@@ -47,9 +62,11 @@ public final class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         statusView = findViewById(R.id.status);
+        logView = findViewById(R.id.log);
         toggleButton = findViewById(R.id.toggle);
         connectButton = findViewById(R.id.connect);
         Button batteryButton = findViewById(R.id.battery);
+        Button exportButton = findViewById(R.id.export_log);
 
         toggleButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -83,16 +100,26 @@ public final class MainActivity extends Activity {
                 askBattery();
             }
         });
+
+        exportButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                exportLog();
+            }
+        });
     }
 
     @Override
     protected void onStart() {
         super.onStart();
         bindService(new Intent(this, GhostWireService.class), connection, BIND_AUTO_CREATE);
+        logView.removeCallbacks(poll);
+        logView.post(poll);
     }
 
     @Override
     protected void onStop() {
+        logView.removeCallbacks(poll);
         if (bound) {
             unbindService(connection);
             bound = false;
@@ -110,6 +137,39 @@ public final class MainActivity extends Activity {
             startProxyService();
         } else if (requestCode == REQUEST_NOTIFICATIONS) {
             statusView.setText(R.string.status_notifications);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_EXPORT || resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        String text = pendingExport;
+        pendingExport = "";
+        try (OutputStream output = getContentResolver().openOutputStream(data.getData())) {
+            if (output == null) {
+                statusView.setText(R.string.log_export_failed);
+                return;
+            }
+            output.write(text.getBytes(StandardCharsets.UTF_8));
+            statusView.setText(R.string.log_exported);
+        } catch (IOException error) {
+            statusView.setText(R.string.log_export_failed);
+        }
+    }
+
+    private void exportLog() {
+        pendingExport = service == null ? getString(R.string.log_unavailable) : service.exportText();
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, "ghostwire-log.txt");
+        try {
+            startActivityForResult(intent, REQUEST_EXPORT);
+        } catch (ActivityNotFoundException error) {
+            statusView.setText(R.string.log_export_failed);
         }
     }
 
@@ -170,5 +230,9 @@ public final class MainActivity extends Activity {
         boolean running = state != ProxyState.OFFLINE;
         toggleButton.setText(running ? R.string.stop : R.string.start);
         connectButton.setEnabled(running);
+        String journal = service == null ? getString(R.string.log_unavailable) : service.exportText();
+        if (!journal.equals(logView.getText().toString())) {
+            logView.setText(journal);
+        }
     }
 }

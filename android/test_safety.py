@@ -38,6 +38,7 @@ JNI_SYMBOLS = {
     "ghostwire_proxy_start",
     "ghostwire_proxy_stop",
     "ghostwire_proxy_get_state",
+    "ghostwire_proxy_get_stats",
 }
 EXPORTED_ENGINE_SYMBOLS = JNI_SYMBOLS | {
     "ghostwire_proxy_create",
@@ -285,10 +286,13 @@ class SafetyTests(unittest.TestCase):
         self.assertLess(copy.index("new JSONObject"), copy.index("FileOutputStream"))
         self.assertIn("listen.host.equals(host)", copy)
         written = re.findall(r'new File\([^)]*\)', self.service)
-        self.assertEqual(len(written), 4)
+        self.assertEqual(len(written), 5)
         self.assertEqual(written.count('new File(directory, "config.json")'), 2)
         self.assertEqual(written.count('new File(directory, "config.json.tmp")'), 2)
-        self.assertEqual(self.service.count("getFilesDir()"), 2)
+        self.assertEqual(written.count('new File(directory, "service.log")'), 1)
+        self.assertEqual(self.service.count("getFilesDir()"), 3)
+        delete = self.service.split("void deletePrivateFiles()", 1)[1].split("void ", 1)[0]
+        self.assertNotIn("service.log", delete)
         self.assertIn("Context.MODE_PRIVATE", self.service)
         self.assertIn("deletePrivateFiles()", self.service.split("void stopProxy()", 1)[1].split("void releaseHandle", 1)[0])
         self.assertIn("setExecutable(false, false)", self.service)
@@ -387,8 +391,11 @@ class SafetyTests(unittest.TestCase):
         sources = [
             APP / "java/com/momentics/ghostwire/LoopbackPolicy.java",
             APP / "java/com/momentics/ghostwire/ConfigGuard.java",
+            APP / "java/com/momentics/ghostwire/ProxyState.java",
+            APP / "java/com/momentics/ghostwire/ServiceReport.java",
             ANDROID / "host-test/LoopbackPolicyTest.java",
             ANDROID / "host-test/ConfigGuardTest.java",
+            ANDROID / "host-test/ServiceReportTest.java",
         ]
         subprocess.run(["javac", "--release", "17", "-d", str(HOST_OUT), *map(str, sources)], check=True)
         subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.LoopbackPolicyTest"], check=True)
@@ -396,6 +403,7 @@ class SafetyTests(unittest.TestCase):
             ["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.ConfigGuardTest", str(CONFIG)],
             check=True,
         )
+        subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.ServiceReportTest"], check=True)
 
 
 if __name__ == "__main__":

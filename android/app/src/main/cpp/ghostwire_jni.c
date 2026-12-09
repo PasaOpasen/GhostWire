@@ -1,6 +1,9 @@
 #include <android/log.h>
 #include <dlfcn.h>
 #include <jni.h>
+#include <string.h>
+
+#include "ghostwire.h"
 
 #define LOG_TAG "GhostWire"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -12,6 +15,7 @@ typedef void (*free_fn)(GwProxy *);
 typedef int (*start_fn)(GwProxy *);
 typedef void (*stop_fn)(GwProxy *);
 typedef int (*state_fn)(const GwProxy *);
+typedef void (*stats_fn)(const GwProxy *, GhostWireProxyStats *);
 
 static void *g_lib;
 static create_fn g_create;
@@ -19,9 +23,10 @@ static free_fn g_free;
 static start_fn g_start;
 static stop_fn g_stop;
 static state_fn g_state;
+static stats_fn g_stats;
 
 static int ensure_loaded(void) {
-    if (g_create && g_free && g_start && g_stop && g_state)
+    if (g_create && g_free && g_start && g_stop && g_state && g_stats)
         return 1;
 
     g_lib = dlopen("libghostwire.so", RTLD_NOW | RTLD_GLOBAL);
@@ -35,8 +40,9 @@ static int ensure_loaded(void) {
     g_start = (start_fn)dlsym(g_lib, "ghostwire_proxy_start");
     g_stop = (stop_fn)dlsym(g_lib, "ghostwire_proxy_stop");
     g_state = (state_fn)dlsym(g_lib, "ghostwire_proxy_get_state");
+    g_stats = (stats_fn)dlsym(g_lib, "ghostwire_proxy_get_stats");
 
-    if (!g_create || !g_free || !g_start || !g_stop || !g_state) {
+    if (!g_create || !g_free || !g_start || !g_stop || !g_state || !g_stats) {
         LOGE("dlsym: %s", dlerror());
         return 0;
     }
@@ -92,4 +98,33 @@ Java_com_momentics_ghostwire_GhostWireNative_state(JNIEnv *env, jclass clazz, jl
     if (!g_state || handle == 0)
         return 0;
     return g_state((const GwProxy *)(intptr_t)handle);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_momentics_ghostwire_GhostWireNative_stats(JNIEnv *env, jclass clazz, jlong handle, jlongArray out) {
+    GhostWireProxyStats stats;
+    jlong values[12];
+
+    (void)clazz;
+    if (!g_stats || handle == 0 || out == NULL)
+        return JNI_FALSE;
+    if ((*env)->GetArrayLength(env, out) < 12)
+        return JNI_FALSE;
+
+    memset(&stats, 0, sizeof(stats));
+    g_stats((const GwProxy *)(intptr_t)handle, &stats);
+    values[0] = stats.running ? 1 : 0;
+    values[1] = (jlong)stats.active_connections;
+    values[2] = (jlong)stats.total_connections;
+    values[3] = (jlong)stats.websocket_active;
+    values[4] = (jlong)stats.bytes_received;
+    values[5] = (jlong)stats.bytes_sent;
+    values[6] = (jlong)stats.errors;
+    values[7] = (jlong)stats.ip_rotations;
+    values[8] = (jlong)stats.media_connections;
+    values[9] = (jlong)stats.uptime_secs;
+    values[10] = (jlong)stats.peak_active_connections;
+    values[11] = (jlong)stats.rotation_success;
+    (*env)->SetLongArrayRegion(env, out, 0, 12, values);
+    return JNI_TRUE;
 }

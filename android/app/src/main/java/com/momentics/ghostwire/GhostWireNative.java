@@ -18,4 +18,6 @@ final class GhostWireNative {
     static native void freeProxy(long handle);
 
     static native int state(long handle);
+
+    static native boolean stats(long handle, long[] out);
 }

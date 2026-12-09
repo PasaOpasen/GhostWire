@@ -27,7 +27,11 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Date;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,6 +44,8 @@ public final class GhostWireService extends Service {
     private static final String KEY_ENABLED = "enabled";
     private static final int NOTIFICATION_ID = 1;
     private static final int MAX_RESTARTS = 8;
+    private static final int MAX_LOG_LINES = 300;
+    private static final int MAX_LOG_BYTES = 256 * 1024;
     private static final long WATCH_MS = 10000L;
 
     private final IBinder binder = new LocalBinder();
@@ -59,6 +65,9 @@ public final class GhostWireService extends Service {
     private volatile boolean stopRequested;
     private volatile boolean fatal;
     private volatile String lastError = "";
+    private final ArrayDeque<String> events = new ArrayDeque<>();
+    private final Object logLock = new Object();
+    private final SimpleDateFormat logStamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
 
     static boolean isEnabled(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false);
@@ -78,6 +87,7 @@ public final class GhostWireService extends Service {
     public void onCreate() {
         super.onCreate();
         createChannel();
+        loadLog();
     }
 
     @Override
@@ -130,6 +140,15 @@ public final class GhostWireService extends Service {
 
     String lastError() {
         return lastError;
+    }
+
+    String exportText() {
+        String report = statusReport();
+        String history = logText();
+        if (history.isEmpty()) {
+            return report;
+        }
+        return report + "\n" + history;
     }
 
     void requestStop() {
@@ -190,6 +209,8 @@ public final class GhostWireService extends Service {
                 handle = created;
             }
             lastError = "";
+            logEvent("прокси запущен");
+            logEvent(ServiceReport.statsLine(ProxyState.ONLINE, sampleStats()));
             main.post(() -> {
                 NotificationManager manager = notifications();
                 if (manager != null) {
@@ -205,6 +226,9 @@ public final class GhostWireService extends Service {
     }
 
     private void stopProxy() {
+        if (!stopRequested) {
+            logEvent("остановка");
+        }
         stopRequested = true;
         main.removeCallbacks(watchdog);
         releaseHandle();
@@ -240,6 +264,7 @@ public final class GhostWireService extends Service {
         int state = proxyState();
         if (state == ProxyState.ONLINE || state == ProxyState.DEGRADED) {
             restarts = 0;
+            logEvent(ServiceReport.statsLine(state, sampleStats()));
             scheduleWatch();
             return;
         }
@@ -248,6 +273,7 @@ public final class GhostWireService extends Service {
             return;
         }
         restarts++;
+        logEvent("повторный запуск " + restarts);
         releaseHandle();
         worker.execute(this::startProxy);
         scheduleWatch();
@@ -286,6 +312,7 @@ public final class GhostWireService extends Service {
 
     private void fail(String message) {
         lastError = message;
+        logEvent("ошибка: " + message);
         main.post(() -> {
             NotificationManager manager = notifications();
             if (manager != null) {
@@ -378,6 +405,111 @@ public final class GhostWireService extends Service {
         BindRejected() {
             super("bind address is not loopback");
         }
+    }
+
+    private String statusReport() {
+        return ServiceReport.snapshot(proxyState(), isEnabled(this), lastError, sampleStats());
+    }
+
+    private long[] sampleStats() {
+        synchronized (proxyLock) {
+            if (handle == 0) {
+                return null;
+            }
+            long[] values = new long[12];
+            if (!GhostWireNative.stats(handle, values)) {
+                return null;
+            }
+            return values;
+        }
+    }
+
+    private String logText() {
+        synchronized (logLock) {
+            StringBuilder out = new StringBuilder();
+            for (String line : events) {
+                if (out.length() > 0) {
+                    out.append('\n');
+                }
+                out.append(line);
+            }
+            return out.toString();
+        }
+    }
+
+    private void logEvent(String message) {
+        if (message == null || message.isEmpty()) {
+            return;
+        }
+        synchronized (logLock) {
+            String line = logStamp.format(new Date()) + " " + message.replace('\n', ' ');
+            while (events.size() >= MAX_LOG_LINES) {
+                events.removeFirst();
+            }
+            events.addLast(line);
+            appendLogFile(line);
+        }
+    }
+
+    private void loadLog() {
+        synchronized (logLock) {
+            File file = logFile();
+            if (!file.isFile()) {
+                return;
+            }
+            byte[] data;
+            try (InputStream input = new FileInputStream(file)) {
+                data = readFully(input);
+            } catch (IOException error) {
+                return;
+            }
+            int start = 0;
+            if (data.length > MAX_LOG_BYTES / 2) {
+                start = data.length - MAX_LOG_BYTES / 2;
+            }
+            String text = new String(data, start, data.length - start, StandardCharsets.UTF_8);
+            events.clear();
+            for (String line : text.split("\n")) {
+                if (line.isEmpty()) {
+                    continue;
+                }
+                while (events.size() >= MAX_LOG_LINES) {
+                    events.removeFirst();
+                }
+                events.addLast(line);
+            }
+        }
+    }
+
+    private void appendLogFile(String line) {
+        File file = logFile();
+        try (OutputStream output = new FileOutputStream(file, true)) {
+            output.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException error) {
+            return;
+        }
+        ownerOnly(file);
+        if (file.length() <= MAX_LOG_BYTES) {
+            return;
+        }
+        byte[] data;
+        try (InputStream input = new FileInputStream(file)) {
+            data = readFully(input);
+        } catch (IOException error) {
+            return;
+        }
+        int start = Math.max(0, data.length - MAX_LOG_BYTES / 2);
+        try (OutputStream output = new FileOutputStream(file, false)) {
+            output.write(data, start, data.length - start);
+        } catch (IOException error) {
+            return;
+        }
+        ownerOnly(file);
+    }
+
+    private File logFile() {
+        File directory = getFilesDir();
+        return new File(directory, "service.log");
     }
 
     private void createChannel() {
