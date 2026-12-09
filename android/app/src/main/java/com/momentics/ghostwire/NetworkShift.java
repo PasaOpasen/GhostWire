@@ -27,4 +27,8 @@ final class NetworkShift {
         }
         return new NetworkShift(active, true, active, !active.equals(remembered));
     }
+
+    static boolean usable(String active, boolean validated) {
+        return validated && active != null && !active.isEmpty() && !"нет сети".equals(active);
+    }
 }

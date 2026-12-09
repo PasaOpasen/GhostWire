@@ -96,6 +96,8 @@ public final class GhostWireService extends Service {
     private boolean seenNetwork;
     private boolean tunnelNoted;
     private volatile boolean networkRestarting;
+    private volatile boolean restartDeferred;
+    private long loggedErrors = -1;
     private SocksRelay relay;
 
     static boolean isEnabled(Context context) {
@@ -266,9 +268,10 @@ public final class GhostWireService extends Service {
                 keepRelay = true;
             }
             tunnelNoted = false;
+            loggedErrors = -1;
             lastError = "";
             logEvent("прокси запущен");
-            logEvent(ServiceReport.statsLine(ProxyState.ONLINE, sampleStats()));
+            logEvent(statsLine(ProxyState.ONLINE, sampleStats()));
             main.post(() -> {
                 NotificationManager manager = notifications();
                 if (manager != null) {
@@ -340,7 +343,7 @@ public final class GhostWireService extends Service {
         if (state == ProxyState.ONLINE || state == ProxyState.DEGRADED) {
             restarts = 0;
             long[] stats = sampleStats();
-            logEvent(ServiceReport.statsLine(state, stats));
+            logEvent(statsLine(state, stats));
             noteTunnel(stats);
             scheduleWatch();
             return;
@@ -365,6 +368,7 @@ public final class GhostWireService extends Service {
         fatal = true;
         setEnabled(this, false);
         main.removeCallbacks(watchdog);
+        main.removeCallbacks(networkRestart);
         deletePrivateFiles();
         fail(message);
     }
@@ -581,6 +585,7 @@ public final class GhostWireService extends Service {
         rememberedTransport = "";
         announced = "";
         seenNetwork = false;
+        restartDeferred = false;
         if (manager == null || callback == null) {
             return;
         }
@@ -620,10 +625,37 @@ public final class GhostWireService extends Service {
         main.postDelayed(networkRestart, NETWORK_RESTART_MS);
     }
 
+    private String statsLine(int state, long[] stats) {
+        String line = ServiceReport.statsLine(state, stats);
+        if (stats != null && stats.length >= 12) {
+            long delta = loggedErrors < 0 ? stats[6] : stats[6] - loggedErrors;
+            loggedErrors = stats[6];
+            line = line + " new=" + delta;
+        }
+        SocksRelay current;
+        synchronized (proxyLock) {
+            current = relay;
+        }
+        if (current != null) {
+            line = line + " ipv6rewrites=" + current.rewritten();
+        }
+        return line;
+    }
+
     private void recycleForNetwork() {
         if (stopRequested || fatal || !isEnabled(this)) {
             return;
         }
+        NetSnap snap = readActive();
+        if (!NetworkShift.usable(snap.transport, snap.validated)) {
+            if (!restartDeferred) {
+                restartDeferred = true;
+                logEvent("перезапуск отложен: сети нет");
+            }
+            scheduleNetworkRestart();
+            return;
+        }
+        restartDeferred = false;
         networkRestarting = true;
         try {
             if (!busy.compareAndSet(false, true)) {
@@ -631,7 +663,7 @@ public final class GhostWireService extends Service {
                 return;
             }
             try {
-                logEvent("перезапуск из-за смены сети");
+                logEvent("перезапуск из-за смены сети: " + snap.transport);
                 restarts = 0;
                 releaseHandle();
             } finally {

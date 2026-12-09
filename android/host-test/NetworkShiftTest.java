@@ -37,6 +37,10 @@ public final class NetworkShiftTest {
         expect("wifi".equals(blink.remembered));
         NetworkShift restored = NetworkShift.observe(blink.remembered, blink.seen, "wifi", true);
         expect(!restored.restart);
+        expect(NetworkShift.usable("cellular", true));
+        expect(!NetworkShift.usable("cellular", false));
+        expect(!NetworkShift.usable("нет сети", false));
+        expect(!NetworkShift.usable("нет сети", true));
 
         System.out.println("NetworkShiftTest: ok");
     }
