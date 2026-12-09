@@ -1,0 +1,43 @@
+# Образ той же службы, без трея и Qt.
+# Собирать из корня репозитория, не из этого каталога:
+#
+#   podman build -f service/Containerfile -t ghostwire-service .
+#
+# config.json в образ не копируется. Для Telegram на этой же машине нужна
+# сеть хоста: адрес 127.0.0.1 внутри обычного моста до хоста не доходит,
+# а опубликованный порт не попадает в процесс, слушающий только loopback.
+#
+#   podman run --rm --network=host \
+#     -v /etc/ghostwire/config.json:/etc/ghostwire/config.json:ro,Z \
+#     ghostwire-service
+#
+# Под rootless podman процесс в контейнере — это ваш пользователь на хосте,
+# поэтому файл конфига остаётся читаемым. Порт в LAN этот запуск не публикует.
+
+FROM ubuntu:24.04 AS build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential cmake ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY libs/ghostwire/include/ghostwire.h libs/ghostwire/include/ghostwire.h
+COPY service/ service/
+RUN cmake -S service -B service/build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build service/build --parallel
+
+FROM ubuntu:24.04
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgcc-s1 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /src/service/build/ghostwire-service /usr/local/bin/ghostwire-service
+COPY libs/ghostwire/libghostwire.so /usr/local/lib/ghostwire/libghostwire.so
+COPY libs/ghostwire/LICENSE /usr/local/lib/ghostwire/LICENSE
+
+ENV GHOSTWIRE_LIBRARY=/usr/local/lib/ghostwire/libghostwire.so
+ENV GHOSTWIRE_CONFIG=/etc/ghostwire/config.json
+
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/ghostwire-service"]

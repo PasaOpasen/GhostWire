@@ -1,0 +1,30 @@
+[Unit]
+Description=Локальный SOCKS-прокси GhostWire
+Documentation=https://github.com/momentics/GhostWire
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Динамический пользователь: отдельная учётка в системе не нужна.
+# Конфиг положите в /etc/ghostwire/config.json и сделайте его читаемым (0644).
+# cmake --install этот файл только копирует. enable/start здесь не выполняется.
+DynamicUser=yes
+StateDirectory=ghostwire
+ConfigurationDirectory=ghostwire
+WorkingDirectory=/var/lib/ghostwire
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/ghostwire-service
+Environment=GHOSTWIRE_CONFIG=@GHOSTWIRE_DEFAULT_CONFIG@
+Environment=GHOSTWIRE_LIBRARY=@GHOSTWIRE_INSTALLED_LIBRARY@
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=1
+NoNewPrivileges=true
+UMask=0077
+TimeoutStopSec=20
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target
