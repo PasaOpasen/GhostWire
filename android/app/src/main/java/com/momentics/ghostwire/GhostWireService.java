@@ -198,6 +198,9 @@ public final class GhostWireService extends Service {
             });
         } finally {
             busy.set(false);
+            if (stopRequested) {
+                deletePrivateFiles();
+            }
         }
     }
 
@@ -259,6 +262,7 @@ public final class GhostWireService extends Service {
         fatal = true;
         setEnabled(this, false);
         main.removeCallbacks(watchdog);
+        deletePrivateFiles();
         fail(message);
     }
 
@@ -328,26 +332,29 @@ public final class GhostWireService extends Service {
         File directory = getFilesDir();
         File out = new File(directory, "config.json");
         File temporary = new File(directory, "config.json.tmp");
-        try (OutputStream output = new FileOutputStream(temporary)) {
-            output.write(bytes);
-        }
-        ownerOnly(temporary);
-        if (out.exists() && !out.delete()) {
-            temporary.delete();
-            throw new IOException("config replace failed");
-        }
-        if (!temporary.renameTo(out)) {
-            temporary.delete();
-            throw new IOException("config replace failed");
-        }
-        ownerOnly(out);
-        try (InputStream input = new FileInputStream(out)) {
-            if (!Arrays.equals(bytes, readFully(input))) {
-                out.delete();
-                throw new IOException("config changed before start");
+        try {
+            try (OutputStream output = new FileOutputStream(temporary)) {
+                output.write(bytes);
             }
+            ownerOnly(temporary);
+            if (out.exists() && !out.delete()) {
+                throw new IOException("config replace failed");
+            }
+            if (!temporary.renameTo(out)) {
+                throw new IOException("config replace failed");
+            }
+            ownerOnly(out);
+            try (InputStream input = new FileInputStream(out)) {
+                if (!Arrays.equals(bytes, readFully(input))) {
+                    throw new IOException("config changed before start");
+                }
+            }
+            return out;
+        } catch (IOException error) {
+            temporary.delete();
+            out.delete();
+            throw error;
         }
-        return out;
     }
 
     private static byte[] readFully(InputStream input) throws IOException {
@@ -391,6 +398,7 @@ public final class GhostWireService extends Service {
         return (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
     }
 
+    @SuppressWarnings("deprecation")
     private Notification buildNotification(String text) {
         Intent stop = new Intent(this, GhostWireService.class);
         stop.setAction(ACTION_STOP);

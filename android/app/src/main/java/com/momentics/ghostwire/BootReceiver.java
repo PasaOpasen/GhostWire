@@ -31,7 +31,7 @@ public final class BootReceiver extends BroadcastReceiver {
                 context.startService(start);
             }
         } catch (RuntimeException ignored) {
-            // Система не дала старт из фона. Следующее открытие приложения его повторит.
+            // Система не дала старт из фона. Прокси включится со следующей кнопки «Запустить».
         }
     }
 }
