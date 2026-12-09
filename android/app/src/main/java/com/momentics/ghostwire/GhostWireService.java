@@ -8,6 +8,11 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
+import android.net.NetworkRequest;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
@@ -47,6 +52,7 @@ public final class GhostWireService extends Service {
     private static final int MAX_LOG_LINES = 300;
     private static final int MAX_LOG_BYTES = 256 * 1024;
     private static final long WATCH_MS = 10000L;
+    private static final long NETWORK_RESTART_MS = 4000L;
 
     private final IBinder binder = new LocalBinder();
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -68,6 +74,20 @@ public final class GhostWireService extends Service {
     private final ArrayDeque<String> events = new ArrayDeque<>();
     private final Object logLock = new Object();
     private final SimpleDateFormat logStamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+    private final Runnable networkRestart = new Runnable() {
+        @Override
+        public void run() {
+            if (stopRequested || fatal || !isEnabled(GhostWireService.this)) {
+                return;
+            }
+            worker.execute(GhostWireService.this::recycleForNetwork);
+        }
+    };
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private String rememberedTransport = "";
+    private String announced = "";
+    private boolean seenNetwork;
+    private volatile boolean networkRestarting;
 
     static boolean isEnabled(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false);
@@ -111,6 +131,7 @@ public final class GhostWireService extends Service {
         restarts = 0;
         stopRequested = false;
         showForeground(getString(R.string.notify_starting));
+        watchNetwork();
         worker.execute(this::startProxy);
         scheduleWatch();
         return START_STICKY;
@@ -124,6 +145,7 @@ public final class GhostWireService extends Service {
     @Override
     public void onDestroy() {
         main.removeCallbacks(watchdog);
+        main.removeCallbacks(networkRestart);
         stopProxy();
         worker.shutdownNow();
         super.onDestroy();
@@ -231,6 +253,8 @@ public final class GhostWireService extends Service {
         }
         stopRequested = true;
         main.removeCallbacks(watchdog);
+        main.removeCallbacks(networkRestart);
+        unwatchNetwork();
         releaseHandle();
         deletePrivateFiles();
     }
@@ -257,7 +281,7 @@ public final class GhostWireService extends Service {
         if (stopRequested || fatal || !isEnabled(this)) {
             return;
         }
-        if (busy.get()) {
+        if (busy.get() || networkRestarting) {
             scheduleWatch();
             return;
         }
@@ -408,7 +432,191 @@ public final class GhostWireService extends Service {
     }
 
     private String statusReport() {
-        return ServiceReport.snapshot(proxyState(), isEnabled(this), lastError, sampleStats());
+        String report = ServiceReport.snapshot(proxyState(), isEnabled(this), lastError, sampleStats());
+        if (announced.isEmpty()) {
+            return report;
+        }
+        return "Сеть: " + announced + "\n" + report;
+    }
+
+    private void watchNetwork() {
+        if (networkCallback != null) {
+            return;
+        }
+        final ConnectivityManager manager = connectivity();
+        if (manager == null) {
+            return;
+        }
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                main.post(GhostWireService.this::onNetworkChanged);
+            }
+
+            @Override
+            public void onLost(Network network) {
+                main.post(GhostWireService.this::onNetworkChanged);
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+                main.post(GhostWireService.this::onNetworkChanged);
+            }
+        };
+        try {
+            if (Build.VERSION.SDK_INT >= 24) {
+                manager.registerDefaultNetworkCallback(callback);
+            } else {
+                NetworkRequest request = new NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build();
+                manager.registerNetworkCallback(request, callback);
+            }
+        } catch (RuntimeException error) {
+            logEvent("нет доступа к состоянию сети");
+            return;
+        }
+        networkCallback = callback;
+        onNetworkChanged();
+    }
+
+    private void unwatchNetwork() {
+        ConnectivityManager manager = connectivity();
+        ConnectivityManager.NetworkCallback callback = networkCallback;
+        networkCallback = null;
+        rememberedTransport = "";
+        announced = "";
+        seenNetwork = false;
+        if (manager == null || callback == null) {
+            return;
+        }
+        try {
+            manager.unregisterNetworkCallback(callback);
+        } catch (RuntimeException error) {
+            return;
+        }
+    }
+
+    private void onNetworkChanged() {
+        if (stopRequested || !isEnabled(this)) {
+            return;
+        }
+        NetSnap snap = readActive();
+        NetworkShift shift = NetworkShift.observe(rememberedTransport, seenNetwork, snap.transport, snap.validated);
+        rememberedTransport = shift.remembered;
+        seenNetwork = shift.seen;
+        if (!shift.announce.equals(announced)) {
+            announced = shift.announce;
+            logEvent("сеть: " + announced);
+        }
+        if (shift.restart) {
+            scheduleNetworkRestart();
+        }
+    }
+
+    private void scheduleNetworkRestart() {
+        main.removeCallbacks(networkRestart);
+        main.postDelayed(networkRestart, NETWORK_RESTART_MS);
+    }
+
+    private void recycleForNetwork() {
+        if (stopRequested || fatal || !isEnabled(this)) {
+            return;
+        }
+        networkRestarting = true;
+        try {
+            if (!busy.compareAndSet(false, true)) {
+                scheduleNetworkRestart();
+                return;
+            }
+            try {
+                logEvent("перезапуск из-за смены сети");
+                restarts = 0;
+                releaseHandle();
+            } finally {
+                busy.set(false);
+            }
+            startProxy();
+        } finally {
+            networkRestarting = false;
+        }
+    }
+
+    private ConnectivityManager connectivity() {
+        return (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+    }
+
+    private NetSnap readActive() {
+        ConnectivityManager manager = connectivity();
+        if (manager == null) {
+            return new NetSnap("нет сети", false);
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            return readActiveModern(manager);
+        }
+        return readActiveLegacy(manager);
+    }
+
+    private NetSnap readActiveModern(ConnectivityManager manager) {
+        Network network = manager.getActiveNetwork();
+        if (network == null) {
+            return new NetSnap("нет сети", false);
+        }
+        NetworkCapabilities caps = manager.getNetworkCapabilities(network);
+        if (caps == null) {
+            return new NetSnap("нет сети", false);
+        }
+        StringBuilder label = new StringBuilder();
+        addTransport(label, caps, NetworkCapabilities.TRANSPORT_WIFI, "wifi");
+        addTransport(label, caps, NetworkCapabilities.TRANSPORT_CELLULAR, "cellular");
+        addTransport(label, caps, NetworkCapabilities.TRANSPORT_ETHERNET, "ethernet");
+        addTransport(label, caps, NetworkCapabilities.TRANSPORT_VPN, "vpn");
+        if (label.length() == 0) {
+            label.append("другая");
+        }
+        boolean usable = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        return new NetSnap(label.toString(), usable);
+    }
+
+    @SuppressWarnings("deprecation")
+    private NetSnap readActiveLegacy(ConnectivityManager manager) {
+        NetworkInfo info = manager.getActiveNetworkInfo();
+        if (info == null || !info.isConnected()) {
+            return new NetSnap("нет сети", false);
+        }
+        int type = info.getType();
+        String name = "другая";
+        if (type == ConnectivityManager.TYPE_WIFI) {
+            name = "wifi";
+        } else if (type == ConnectivityManager.TYPE_MOBILE) {
+            name = "cellular";
+        } else if (type == ConnectivityManager.TYPE_ETHERNET) {
+            name = "ethernet";
+        } else if (type == ConnectivityManager.TYPE_VPN) {
+            name = "vpn";
+        }
+        return new NetSnap(name, true);
+    }
+
+    private static void addTransport(StringBuilder label, NetworkCapabilities caps, int transport, String name) {
+        if (!caps.hasTransport(transport)) {
+            return;
+        }
+        if (label.length() > 0) {
+            label.append('+');
+        }
+        label.append(name);
+    }
+
+    private static final class NetSnap {
+        final String transport;
+        final boolean validated;
+
+        NetSnap(String transport, boolean validated) {
+            this.transport = transport;
+            this.validated = validated;
+        }
     }
 
     private long[] sampleStats() {

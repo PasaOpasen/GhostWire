@@ -26,6 +26,7 @@ ENGINE_SHA256 = "02a365a0b97d5eab716997a887ee747d543ca086b7024d51090108fffc69969
 TARBALL_SHA256 = "18e784bf294988ccf3184a08d299b055ebf8e321b7f233a3672378ae70f70b39"
 ALLOWED_PERMISSIONS = {
     "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
     "android.permission.POST_NOTIFICATIONS",
@@ -173,7 +174,7 @@ class SafetyTests(unittest.TestCase):
             for node in self.manifest.findall("uses-permission")
         }
         self.assertEqual(found, ALLOWED_PERMISSIONS)
-        self.assertEqual(len(self.manifest.findall("uses-permission")), 6)
+        self.assertEqual(len(self.manifest.findall("uses-permission")), 7)
         self.assertIsNone(self.manifest.find("uses-permission-sdk-23"))
         self.assertIsNone(self.manifest.find("permission"))
 
@@ -218,6 +219,14 @@ class SafetyTests(unittest.TestCase):
         self.assertIn("setEnabled(this, false)", give_up)
         watch = self.service.split("void watchOnce()", 1)[1].split("void scheduleWatch", 1)[0]
         self.assertLess(watch.index("ProxyState.DEGRADED"), watch.index("this::startProxy"))
+        self.assertIn("registerDefaultNetworkCallback", self.service)
+        self.assertIn("unregisterNetworkCallback", self.service)
+        self.assertNotIn("bindProcessToNetwork", self.service)
+        recycle = self.service.split("void recycleForNetwork()", 1)[1].split("ConnectivityManager connectivity()", 1)[0]
+        self.assertIn("releaseHandle()", recycle)
+        self.assertIn("startProxy()", recycle)
+        self.assertNotIn("setEnabled", recycle)
+        self.assertNotIn("deletePrivateFiles", recycle)
         self.assertIsNone(application.find("provider"))
         self.assertEqual(len(application.findall("activity")), 1)
         self.assertEqual(len(application.findall("service")), 1)
@@ -393,9 +402,11 @@ class SafetyTests(unittest.TestCase):
             APP / "java/com/momentics/ghostwire/ConfigGuard.java",
             APP / "java/com/momentics/ghostwire/ProxyState.java",
             APP / "java/com/momentics/ghostwire/ServiceReport.java",
+            APP / "java/com/momentics/ghostwire/NetworkShift.java",
             ANDROID / "host-test/LoopbackPolicyTest.java",
             ANDROID / "host-test/ConfigGuardTest.java",
             ANDROID / "host-test/ServiceReportTest.java",
+            ANDROID / "host-test/NetworkShiftTest.java",
         ]
         subprocess.run(["javac", "--release", "17", "-d", str(HOST_OUT), *map(str, sources)], check=True)
         subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.LoopbackPolicyTest"], check=True)
@@ -404,6 +415,7 @@ class SafetyTests(unittest.TestCase):
             check=True,
         )
         subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.ServiceReportTest"], check=True)
+        subprocess.run(["java", "-cp", str(HOST_OUT), "com.momentics.ghostwire.NetworkShiftTest"], check=True)
 
 
 if __name__ == "__main__":
