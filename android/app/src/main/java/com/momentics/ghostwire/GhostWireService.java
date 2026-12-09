@@ -205,6 +205,13 @@ public final class GhostWireService extends Service {
         stopRequested = true;
         main.removeCallbacks(watchdog);
         releaseHandle();
+        deletePrivateFiles();
+    }
+
+    private void deletePrivateFiles() {
+        File directory = getFilesDir();
+        new File(directory, "config.json").delete();
+        new File(directory, "config.json.tmp").delete();
     }
 
     private void releaseHandle() {
