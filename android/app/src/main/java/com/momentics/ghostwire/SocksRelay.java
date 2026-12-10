@@ -39,6 +39,32 @@ final class SocksRelay implements Closeable {
         return rewritten.get();
     }
 
+    static boolean loopbackConnects() {
+        ServerSocket opened = null;
+        Socket client = null;
+        try {
+            opened = new ServerSocket();
+            opened.setReuseAddress(true);
+            opened.bind(new InetSocketAddress(loopback(), 0));
+            client = new Socket();
+            client.connect(new InetSocketAddress(loopback(), opened.getLocalPort()), 1000);
+            return true;
+        } catch (IOException error) {
+            return false;
+        } finally {
+            if (client != null) {
+                closeQuietly(client);
+            }
+            if (opened != null) {
+                try {
+                    opened.close();
+                } catch (IOException error) {
+                    // пробный порт уже не нужен
+                }
+            }
+        }
+    }
+
     void start() throws IOException {
         ServerSocket opened = new ServerSocket();
         try {

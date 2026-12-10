@@ -40,6 +40,9 @@ static stats_fn g_stats;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_net_handle;
 static int g_hooked;
+static int g_patched_slots;
+static unsigned g_outbound_calls;
+static unsigned g_mark_failures;
 static int (*real_connect)(int, const struct sockaddr *, socklen_t);
 
 static int is_loopback(const struct sockaddr *addr, socklen_t len) {
@@ -70,8 +73,13 @@ static int is_loopback(const struct sockaddr *addr, socklen_t len) {
 
 static int hooked_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     uint64_t network = __atomic_load_n(&g_net_handle, __ATOMIC_ACQUIRE);
-    if (network != 0 && android_setsocknetwork && !is_loopback(addr, len))
-        android_setsocknetwork(network, fd);
+    if (!is_loopback(addr, len)) {
+        __atomic_fetch_add(&g_outbound_calls, 1, __ATOMIC_RELAXED);
+        if (network != 0 && android_setsocknetwork != NULL
+                && android_setsocknetwork(network, fd) != 0) {
+            __atomic_fetch_add(&g_mark_failures, 1, __ATOMIC_RELAXED);
+        }
+    }
     return real_connect(fd, addr, len);
 }
 
@@ -117,17 +125,18 @@ static int slot_in_library(uintptr_t addr) {
     return span.found && addr >= span.start && addr < span.end;
 }
 
-static void patch_slot(void **slot) {
+static int patch_slot(void **slot) {
     long page;
     uintptr_t start;
     if (!slot_in_library((uintptr_t)slot) || *slot != (void *)real_connect)
-        return;
+        return 0;
     page = sysconf(_SC_PAGESIZE);
     start = (uintptr_t)slot & ~((uintptr_t)page - 1);
     if (mprotect((void *)start, (size_t)page, PROT_READ | PROT_WRITE) != 0)
-        return;
+        return 0;
     *slot = (void *)hooked_connect;
     mprotect((void *)start, (size_t)page, PROT_READ);
+    return 1;
 }
 
 static int patch_table(uintptr_t base, Elf64_Rela *rela, size_t bytes, Elf64_Sym *symtab, const char *strtab) {
@@ -145,8 +154,9 @@ static int patch_table(uintptr_t base, Elf64_Rela *rela, size_t bytes, Elf64_Sym
         name = strtab + symtab[sym].st_name;
         if (strcmp(name, "connect") != 0)
             continue;
-        patch_slot((void **)(base + rela[i].r_offset));
-        patched = 1;
+        if (patch_slot((void **)(base + rela[i].r_offset))
+                || (rela[i].r_offset > base && patch_slot((void **)rela[i].r_offset)))
+            patched++;
     }
     return patched;
 }
@@ -227,8 +237,10 @@ static int ensure_loaded(void) {
                 LOGE("dlsym: %s", dlerror());
         }
     }
-    if (g_lib && g_hooked == 0)
-        g_hooked = patch_connect(g_lib) ? 1 : -1;
+    if (g_lib && g_hooked == 0) {
+        g_patched_slots = patch_connect(g_lib);
+        g_hooked = g_patched_slots > 0 ? 1 : -1;
+    }
     ready = g_create && g_free && g_start && g_stop && g_state && g_stats;
     pthread_mutex_unlock(&g_lock);
     return ready;
@@ -242,6 +254,27 @@ Java_com_momentics_ghostwire_GhostWireNative_setOutboundNetwork(JNIEnv *env, jcl
     if (!ensure_loaded())
         return JNI_FALSE;
     return g_hooked == 1 ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_momentics_ghostwire_GhostWireNative_patchedConnectSlots(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return g_patched_slots;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_momentics_ghostwire_GhostWireNative_outboundConnects(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return (jint)g_outbound_calls;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_momentics_ghostwire_GhostWireNative_outboundMarkFailures(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return (jint)g_mark_failures;
 }
 
 JNIEXPORT jlong JNICALL

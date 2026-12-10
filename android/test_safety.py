@@ -220,7 +220,9 @@ class SafetyTests(unittest.TestCase):
         self.assertLess(watch.index("ProxyState.DEGRADED"), watch.index("this::startProxy"))
         self.assertIn("registerDefaultNetworkCallback", self.service)
         self.assertIn("unregisterNetworkCallback", self.service)
-        self.assertNotIn("bindProcessToNetwork", self.service)
+        pin = self.service.split("boolean pinProcess(", 1)[1].split("void releaseProcessNetwork", 1)[0]
+        self.assertLess(pin.index("bindProcessToNetwork(network)"), pin.index("loopbackConnects()"))
+        self.assertLess(pin.index("loopbackConnects()"), pin.index("bindProcessToNetwork(null)"))
         relay = (APP / "java/com/momentics/ghostwire/SocksRelay.java").read_text(encoding="utf-8")
         self.assertIn("ServerSocket", relay)
         self.assertIn("127, 0, 0, 1", relay)

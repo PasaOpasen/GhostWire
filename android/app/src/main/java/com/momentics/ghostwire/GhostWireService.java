@@ -98,6 +98,7 @@ public final class GhostWireService extends Service {
     private volatile boolean networkRestarting;
     private volatile boolean restartDeferred;
     private boolean outboundLogged;
+    private long pinnedHandle = -1;
     private long loggedErrors = -1;
     private SocksRelay relay;
 
@@ -590,6 +591,8 @@ public final class GhostWireService extends Service {
         seenNetwork = false;
         restartDeferred = false;
         outboundLogged = false;
+        pinnedHandle = -1;
+        releaseProcessNetwork();
         if (manager == null || callback == null) {
             return;
         }
@@ -627,27 +630,69 @@ public final class GhostWireService extends Service {
 
     private void publishOutboundNetwork() {
         long handle = 0;
+        Network network = null;
         boolean hooked;
         if (Build.VERSION.SDK_INT >= 23) {
             ConnectivityManager manager = connectivity();
-            Network network = manager == null ? null : manager.getActiveNetwork();
+            network = manager == null ? null : manager.getActiveNetwork();
             NetSnap snap = readActive();
             if (network != null && NetworkShift.usable(snap.transport, snap.validated)) {
                 handle = network.getNetworkHandle();
             }
+        }
+        if (handle != pinnedHandle) {
+            boolean pinned = handle != 0 && pinProcess(network);
+            if (!pinned) {
+                releaseProcessNetwork();
+            }
+            pinnedHandle = handle;
+            logEvent(pinned
+                    ? "процесс привязан к активной сети"
+                    : "процесс не привязан к сети");
         }
         try {
             hooked = GhostWireNative.setOutboundNetwork(handle);
         } catch (UnsatisfiedLinkError error) {
             hooked = false;
         }
-        if (outboundLogged || handle == 0) {
+        if (outboundLogged) {
             return;
         }
         outboundLogged = true;
-        logEvent(hooked
-                ? "исходящие сокеты привязаны к активной сети"
+        int slots = 0;
+        try {
+            slots = GhostWireNative.patchedConnectSlots();
+        } catch (UnsatisfiedLinkError error) {
+            slots = 0;
+        }
+        logEvent(hooked && slots > 0
+                ? "исходящие сокеты привязаны, слотов connect: " + slots
                 : "не удалось привязать исходящие сокеты к сети");
+    }
+
+    private boolean pinProcess(Network network) {
+        ConnectivityManager manager = connectivity();
+        if (manager == null || network == null || Build.VERSION.SDK_INT < 23) {
+            return false;
+        }
+        if (!manager.bindProcessToNetwork(network)) {
+            return false;
+        }
+        if (SocksRelay.loopbackConnects()) {
+            return true;
+        }
+        manager.bindProcessToNetwork(null);
+        return false;
+    }
+
+    private void releaseProcessNetwork() {
+        if (Build.VERSION.SDK_INT < 23) {
+            return;
+        }
+        ConnectivityManager manager = connectivity();
+        if (manager != null) {
+            manager.bindProcessToNetwork(null);
+        }
     }
 
     private void scheduleNetworkRestart() {
@@ -668,6 +713,12 @@ public final class GhostWireService extends Service {
         }
         if (current != null) {
             line = line + " ipv6rewrites=" + current.rewritten();
+        }
+        try {
+            line = line + " out=" + GhostWireNative.outboundConnects()
+                    + " markfail=" + GhostWireNative.outboundMarkFailures();
+        } catch (UnsatisfiedLinkError error) {
+            return line;
         }
         return line;
     }
