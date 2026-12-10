@@ -220,9 +220,9 @@ class SafetyTests(unittest.TestCase):
         self.assertLess(watch.index("ProxyState.DEGRADED"), watch.index("this::startProxy"))
         self.assertIn("registerDefaultNetworkCallback", self.service)
         self.assertIn("unregisterNetworkCallback", self.service)
-        pin = self.service.split("boolean pinProcess(", 1)[1].split("void releaseProcessNetwork", 1)[0]
-        self.assertLess(pin.index("bindProcessToNetwork(network)"), pin.index("loopbackConnects()"))
-        self.assertLess(pin.index("loopbackConnects()"), pin.index("bindProcessToNetwork(null)"))
+        self.assertNotIn("bindProcessToNetwork", self.service)
+        self.assertNotIn("setOutboundNetwork", self.sources)
+        self.assertNotIn("loopbackConnects", self.sources)
         relay = (APP / "java/com/momentics/ghostwire/SocksRelay.java").read_text(encoding="utf-8")
         self.assertIn("ServerSocket", relay)
         self.assertIn("127, 0, 0, 1", relay)
@@ -322,7 +322,7 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(set(re.findall(r'dlsym\(g_lib,\s*"([^"]+)"\)', self.jni)), JNI_SYMBOLS)
         self.assertNotIn("ghostwire_proxy_create\"", self.jni)
         self.assertIn("path == NULL", self.jni)
-        for token in ("system(", "popen(", "exec(", "fopen("):
+        for token in ("system(", "popen(", "exec(", "fopen(", "mprotect(", "dl_iterate_phdr", "android_setsocknetwork"):
             self.assertNotIn(token, self.jni)
 
     def test_release_build_is_not_debuggable_and_packs_only_arm64(self):
