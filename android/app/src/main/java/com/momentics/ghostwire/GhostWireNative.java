@@ -20,4 +20,6 @@ final class GhostWireNative {
     static native int state(long handle);
 
     static native boolean stats(long handle, long[] out);
+
+    static native boolean setOutboundNetwork(long networkHandle);
 }

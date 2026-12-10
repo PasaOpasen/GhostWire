@@ -97,6 +97,7 @@ public final class GhostWireService extends Service {
     private boolean tunnelNoted;
     private volatile boolean networkRestarting;
     private volatile boolean restartDeferred;
+    private boolean outboundLogged;
     private long loggedErrors = -1;
     private SocksRelay relay;
 
@@ -229,6 +230,8 @@ public final class GhostWireService extends Service {
                 local.close();
                 logEvent("прямой SOCKS без переписывания IPv6");
             }
+
+            publishOutboundNetwork();
 
             final File config;
             try {
@@ -586,6 +589,7 @@ public final class GhostWireService extends Service {
         announced = "";
         seenNetwork = false;
         restartDeferred = false;
+        outboundLogged = false;
         if (manager == null || callback == null) {
             return;
         }
@@ -618,6 +622,32 @@ public final class GhostWireService extends Service {
         if (shift.restart) {
             scheduleNetworkRestart();
         }
+        publishOutboundNetwork();
+    }
+
+    private void publishOutboundNetwork() {
+        long handle = 0;
+        boolean hooked;
+        if (Build.VERSION.SDK_INT >= 23) {
+            ConnectivityManager manager = connectivity();
+            Network network = manager == null ? null : manager.getActiveNetwork();
+            NetSnap snap = readActive();
+            if (network != null && NetworkShift.usable(snap.transport, snap.validated)) {
+                handle = network.getNetworkHandle();
+            }
+        }
+        try {
+            hooked = GhostWireNative.setOutboundNetwork(handle);
+        } catch (UnsatisfiedLinkError error) {
+            hooked = false;
+        }
+        if (outboundLogged || handle == 0) {
+            return;
+        }
+        outboundLogged = true;
+        logEvent(hooked
+                ? "исходящие сокеты привязаны к активной сети"
+                : "не удалось привязать исходящие сокеты к сети");
     }
 
     private void scheduleNetworkRestart() {
