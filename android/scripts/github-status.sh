@@ -16,11 +16,13 @@ if ! command -v gh >/dev/null 2>&1; then
   exit 1
 fi
 
+REPO="$("$ROOT/android/scripts/github-repo.sh")"
+echo "Репозиторий: $REPO"
 echo "gh: $(gh --version | head -n 1)"
 if gh auth status; then
   echo
   echo "Релизы на GitHub:"
-  gh release list --limit 10 || true
+  gh release list --repo "$REPO" --limit 10 || true
 else
   echo
   echo "Нет входа в GitHub. Выполните: gh auth login"

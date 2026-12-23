@@ -22,6 +22,8 @@ fi
 
 gh auth status >/dev/null 2>&1 || fail "Нет входа в GitHub. Выполните: gh auth login"
 
+REPO="$("$ROOT/android/scripts/github-repo.sh")"
+
 if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then
   fail "Есть незакоммиченные изменения. Сначала сохраните их в git."
 fi
@@ -53,15 +55,19 @@ if ! git -C "$ROOT" merge-base --is-ancestor "$HEAD_COMMIT" "origin/main"; then
   fail "Текущий коммит ещё не отправлен на GitHub. Сначала выполните: git push origin HEAD"
 fi
 
-if gh release view "$TAG" >/dev/null 2>&1; then
+RELEASE_OUT=""
+if RELEASE_OUT="$(gh release view "$TAG" --repo "$REPO" 2>&1)"; then
   fail "Релиз $TAG уже есть на GitHub."
+elif [[ "$RELEASE_OUT" != *"release not found"* && "$RELEASE_OUT" != *"Release not found"* ]]; then
+  fail "$RELEASE_OUT"
 fi
 
 echo "Будет опубликован релиз $TAG"
+echo "  Репозиторий: $REPO"
 echo "  APK: $APK"
 echo "  SHA-256: $SHA"
 echo "  Заметки: $NOTES"
-echo "  Страница: https://github.com/PasaOpasen/GhostWire/releases/tag/$TAG"
+echo "  Страница: https://github.com/${REPO}/releases/tag/$TAG"
 echo
 
 if [[ "$CONFIRM" != "yes" ]]; then
@@ -77,9 +83,10 @@ fi
 gh release create "$TAG" \
   "$APK" \
   "$SHA" \
+  --repo "$REPO" \
   --title "GhostWire ${VERSION_NAME}" \
   --notes-file "$NOTES" \
   --verify-tag
 
 echo
-echo "Релиз опубликован: https://github.com/PasaOpasen/GhostWire/releases/tag/$TAG"
+echo "Релиз опубликован: https://github.com/${REPO}/releases/tag/$TAG"

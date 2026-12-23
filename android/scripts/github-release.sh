@@ -32,6 +32,41 @@ fi
 
 gh auth status >/dev/null 2>&1 || fail "Нет входа в GitHub. Выполните: gh auth login"
 
+REPO="$("$ROOT/android/scripts/github-repo.sh")"
+
+release_state() {
+  local out
+  if out="$(gh release view "$TAG" --repo "$REPO" 2>&1)"; then
+    echo exists
+  elif [[ "$out" == *"release not found"* || "$out" == *"Release not found"* ]]; then
+    echo missing
+  else
+    echo "$out" >&2
+    echo error
+  fi
+}
+
+publish_release() {
+  if [[ ! -f "$APK" || ! -f "$SHA" || ! -f "$NOTES" ]]; then
+    fail "Нет файлов в dist/. Сначала выполните: make release"
+  fi
+
+  if ! git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG" | grep -q "$TAG"; then
+    git -C "$ROOT" push origin "$TAG"
+  fi
+
+  gh release create "$TAG" \
+    "$APK" \
+    "$SHA" \
+    --repo "$REPO" \
+    --title "GhostWire ${VERSION}" \
+    --notes-file "$NOTES" \
+    --verify-tag
+
+  echo
+  echo "Релиз опубликован: https://github.com/${REPO}/releases/tag/$TAG"
+}
+
 if [[ ! -f "$ROOT/android/keystore.properties" || ! -f "$ROOT/android/keystore/ghostwire-release.jks" ]]; then
   fail "Нет ключа подписи. Сначала выполните: make key"
 fi
@@ -41,18 +76,43 @@ if [[ "$BRANCH" != "main" ]]; then
   fail "Релиз можно отправлять только с ветки main. Сейчас: $BRANCH"
 fi
 
+STATE="$(release_state)"
+if [[ "$STATE" == "error" ]]; then
+  fail "Не удалось проверить релиз $TAG на GitHub."
+fi
+if [[ "$STATE" == "exists" ]]; then
+  fail "Релиз $TAG уже есть на GitHub."
+fi
+
 if git -C "$ROOT" rev-parse "$TAG" >/dev/null 2>&1; then
-  fail "Тег $TAG уже существует локально."
+  TAG_COMMIT="$(git -C "$ROOT" rev-parse "$TAG^{commit}")"
+  HEAD_COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
+  if [[ "$TAG_COMMIT" != "$HEAD_COMMIT" ]]; then
+    fail "Тег $TAG уже существует и указывает не на текущий коммит."
+  fi
+  if [[ -n "$(git -C "$ROOT" status --porcelain)" ]]; then
+    fail "Есть незакоммиченные изменения. Сначала сохраните их в git."
+  fi
+  if [[ "$VERSION" != "$CURRENT_NAME" ]]; then
+    fail "Тег $TAG уже есть, а versionName сейчас $CURRENT_NAME."
+  fi
+  echo "Тег $TAG уже есть, релиза на GitHub ещё нет. Допубликовываю."
+  git -C "$ROOT" fetch origin --tags >/dev/null
+  if ! git -C "$ROOT" merge-base --is-ancestor "$HEAD_COMMIT" "origin/main"; then
+    fail "Текущий коммит ещё не отправлен на GitHub. Сначала выполните: git push origin HEAD"
+  fi
+  if [[ ! -f "$APK" || ! -f "$SHA" || ! -f "$NOTES" ]]; then
+    echo "Собираю подписанный release APK..."
+    make -C "$ROOT" release
+  fi
+  publish_release
+  exit 0
 fi
 
 git -C "$ROOT" fetch origin --tags >/dev/null
 
 if git -C "$ROOT" ls-remote --tags origin "refs/tags/$TAG" | grep -q "$TAG"; then
   fail "Тег $TAG уже есть на GitHub."
-fi
-
-if gh release view "$TAG" >/dev/null 2>&1; then
-  fail "Релиз $TAG уже есть на GitHub."
 fi
 
 if ! git -C "$ROOT" merge-base --is-ancestor origin/main HEAD; then
@@ -102,12 +162,4 @@ git -C "$ROOT" tag -a "$TAG" -m "GhostWire ${VERSION}"
 git -C "$ROOT" push origin HEAD
 git -C "$ROOT" push origin "$TAG"
 
-gh release create "$TAG" \
-  "$APK" \
-  "$SHA" \
-  --title "GhostWire ${VERSION}" \
-  --notes-file "$NOTES" \
-  --verify-tag
-
-echo
-echo "Релиз опубликован: https://github.com/PasaOpasen/GhostWire/releases/tag/$TAG"
+publish_release
