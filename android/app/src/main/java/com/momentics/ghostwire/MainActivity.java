@@ -2,10 +2,13 @@ package com.momentics.ghostwire;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -15,6 +18,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.IOException;
@@ -24,6 +28,8 @@ import java.nio.charset.StandardCharsets;
 public final class MainActivity extends Activity {
     private static final int REQUEST_NOTIFICATIONS = 1;
     private static final int REQUEST_EXPORT = 2;
+    private static final String PREFS = "ghostwire_ui";
+    private static final String KEY_SEEN_VERSION = "lastSeenVersion";
 
     private TextView statusView;
     private TextView logView;
@@ -32,6 +38,8 @@ public final class MainActivity extends Activity {
     private GhostWireService service;
     private boolean bound;
     private String pendingExport = "";
+    private String appVersion = "";
+    private String changelogText = "";
 
     private final Runnable poll = new Runnable() {
         @Override
@@ -67,6 +75,13 @@ public final class MainActivity extends Activity {
         connectButton = findViewById(R.id.connect);
         Button batteryButton = findViewById(R.id.battery);
         Button exportButton = findViewById(R.id.export_log);
+        Button repositoryButton = findViewById(R.id.repository);
+        Button latestReleaseButton = findViewById(R.id.latest_release);
+        TextView versionView = findViewById(R.id.version);
+
+        appVersion = readAppVersion();
+        changelogText = AppDocs.changelog(this);
+        versionView.setText(getString(R.string.version_label, appVersion));
 
         toggleButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -107,6 +122,31 @@ public final class MainActivity extends Activity {
                 exportLog();
             }
         });
+
+        repositoryButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                openUrl(AppDocs.REPOSITORY_URL);
+            }
+        });
+
+        latestReleaseButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                openUrl(AppDocs.LATEST_RELEASE_URL);
+            }
+        });
+
+        versionView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showChangelog(false);
+            }
+        });
+
+        if (shouldShowUpdatedChangelog()) {
+            showChangelog(true);
+        }
     }
 
     @Override
@@ -235,6 +275,60 @@ public final class MainActivity extends Activity {
         String journal = service == null ? getString(R.string.log_unavailable) : service.exportText();
         if (!journal.equals(logView.getText().toString())) {
             logView.setText(journal);
+        }
+    }
+
+    private String readAppVersion() {
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return version == null ? "" : version;
+        } catch (PackageManager.NameNotFoundException error) {
+            return "";
+        }
+    }
+
+    private SharedPreferences uiPrefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    private boolean shouldShowUpdatedChangelog() {
+        return !changelogText.isEmpty()
+                && !appVersion.isEmpty()
+                && !appVersion.equals(uiPrefs().getString(KEY_SEEN_VERSION, ""));
+    }
+
+    private void showChangelog(final boolean markSeen) {
+        if (changelogText.isEmpty()) {
+            statusView.setText(R.string.changelog_missing);
+            return;
+        }
+        TextView text = new TextView(this);
+        int padding = (int) (16 * getResources().getDisplayMetrics().density);
+        text.setPadding(padding, padding, padding, padding);
+        text.setText(changelogText);
+        text.setTextIsSelectable(true);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(text);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.changelog_title)
+                .setView(scroll)
+                .setPositiveButton(R.string.changelog_close, null)
+                .setOnDismissListener(new DialogInterface.OnDismissListener() {
+                    @Override
+                    public void onDismiss(DialogInterface dialog) {
+                        if (markSeen && !appVersion.isEmpty()) {
+                            uiPrefs().edit().putString(KEY_SEEN_VERSION, appVersion).apply();
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException error) {
+            statusView.setText(R.string.browser_missing);
         }
     }
 }

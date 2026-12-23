@@ -1,9 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
 
 val engineSo = rootProject.file("../libs/ghostwire/android/arm64-v8a/libghostwire.so")
 val serviceConfig = rootProject.file("../resources/config.json")
+val changelogFile = rootProject.file("../CHANGELOG.md")
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties()
+val releaseKeystoreReady = keystorePropertiesFile.isFile
+if (releaseKeystoreReady) {
+    keystorePropertiesFile.inputStream().use(keystoreProperties::load)
+}
 
 android {
     namespace = "com.momentics.ghostwire"
@@ -15,10 +24,21 @@ android {
         applicationId = "com.momentics.ghostwire"
         minSdk = 21
         targetSdk = 35
-        versionCode = 1
+        versionCode = 2
         versionName = "1.0.19"
         ndk {
             abiFilters += "arm64-v8a"
+        }
+    }
+
+    signingConfigs {
+        if (releaseKeystoreReady) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
         }
     }
 
@@ -26,6 +46,9 @@ android {
         release {
             isMinifyEnabled = false
             isDebuggable = false
+            if (releaseKeystoreReady) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -49,6 +72,13 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+}
+
+android.applicationVariants.configureEach {
+    outputs.configureEach {
+        (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl)
+            .outputFileName = "GhostWire.apk"
     }
 }
 
@@ -87,6 +117,17 @@ val copyGhostWireConfig = tasks.register<Copy>("copyGhostWireConfig") {
     }
 }
 
+val copyChangelog = tasks.register<Copy>("copyChangelog") {
+    from(changelogFile)
+    into(layout.projectDirectory.dir("src/main/assets"))
+    doFirst {
+        if (!changelogFile.isFile) {
+            throw GradleException("Нет ${changelogFile}.")
+        }
+    }
+}
+
 tasks.named("preBuild").configure {
     dependsOn(copyGhostWireConfig)
+    dependsOn(copyChangelog)
 }

@@ -26,4 +26,11 @@
     <string name="log_unavailable">Журнал появится, когда откроется служба</string>
     <string name="log_export_failed">Не удалось выбрать место для журнала</string>
     <string name="log_exported">Журнал сохранён</string>
+    <string name="repository">Репозиторий приложения</string>
+    <string name="latest_release">Ссылка на последнюю версию приложения</string>
+    <string name="version_label">Версия %1$s</string>
+    <string name="changelog_title">Что нового</string>
+    <string name="changelog_close">Закрыть</string>
+    <string name="changelog_missing">Список изменений недоступен</string>
+    <string name="browser_missing">Не удалось открыть ссылку</string>
 </resources>

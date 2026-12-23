@@ -334,6 +334,41 @@ class SafetyTests(unittest.TestCase):
         self.assertNotIn("x86", self.gradle)
         self.assertIn('ровно один bind_address', self.gradle)
         self.assertIn("слушает не loopback", self.gradle)
+        self.assertIn("signingConfigs", self.gradle)
+        self.assertIn("keystore.properties", self.gradle)
+        self.assertIn('outputFileName = "GhostWire.apk"', self.gradle)
+        self.assertIn("copyChangelog", self.gradle)
+
+    def test_updates_open_the_release_page_without_java_network(self):
+        docs = (APP / "java/com/momentics/ghostwire/AppDocs.java").read_text(encoding="utf-8")
+        self.assertIn('REPOSITORY_URL = "https://github.com/PasaOpasen/GhostWire"', docs)
+        self.assertIn(
+            'https://github.com/PasaOpasen/GhostWire/releases/latest',
+            docs,
+        )
+        self.assertNotIn("http://", docs)
+        self.assertIn("AppDocs.LATEST_RELEASE_URL", self.activity)
+        self.assertIn("AppDocs.REPOSITORY_URL", self.activity)
+        self.assertIn("CHANGELOG.md", docs)
+        self.assertIn("lastSeenVersion", self.activity)
+        self.assertNotIn("HttpURLConnection", self.sources)
+        self.assertTrue((ROOT / "CHANGELOG.md").is_file())
+        changelog_ignored = subprocess.run(
+            ["git", "check-ignore", "CHANGELOG.md"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(changelog_ignored.returncode, 0)
+        ignored = subprocess.check_output(
+            ["git", "check-ignore", "android/app/src/main/assets/CHANGELOG.md"],
+            cwd=ROOT,
+            text=True,
+        )
+        self.assertIn("CHANGELOG.md", ignored)
+        for path in ("android/keystore.properties", "android/keystore/ghostwire-release.jks"):
+            ignored_key = subprocess.check_output(["git", "check-ignore", path], cwd=ROOT, text=True)
+            self.assertTrue(ignored_key.strip())
 
     def test_config_file_is_not_tracked_and_listens_on_loopback(self):
         tracked = subprocess.check_output(["git", "ls-files", "android/app/src/main/assets", "resources/config.json"], cwd=ROOT, text=True)

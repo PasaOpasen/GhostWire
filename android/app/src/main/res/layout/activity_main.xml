@@ -65,4 +65,28 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
         android:text="@string/export_log" />
+
+    <Button
+        android:id="@+id/repository"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="@string/repository" />
+
+    <Button
+        android:id="@+id/latest_release"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="@string/latest_release" />
+
+    <TextView
+        android:id="@+id/version"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center_horizontal"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:textSize="14sp" />
 </LinearLayout>
